@@ -14,6 +14,7 @@ import net.sqlcipher.database.SupportFactory
         MemberAccount::class,
         Cycle::class,
         Share::class,
+        ShareOwnership::class,
         FundTransaction::class
     ],
     version = 1,
@@ -32,7 +33,7 @@ abstract class AppDatabase : RoomDatabase() {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "hamsood_v3_encrypted.db"
+                    "hamsood_v4_encrypted.db"
                 )
                     .openHelperFactory(factory)
                     .build()

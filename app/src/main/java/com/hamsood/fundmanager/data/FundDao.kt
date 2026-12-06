@@ -39,6 +39,9 @@ interface FundDao {
     suspend fun getAllCycles(): List<Cycle>
 
     @Insert
+    suspend fun insertShare(share: Share): Long
+
+    @Insert
     suspend fun insertShares(shares: List<Share>)
 
     @Update
@@ -48,10 +51,22 @@ interface FundDao {
     suspend fun getSharesByCycle(cycleId: Long): List<Share>
 
     @Insert
+    suspend fun insertShareOwnerships(ownerships: List<ShareOwnership>)
+
+    @Query("SELECT * FROM share_ownerships")
+    suspend fun getAllShareOwnerships(): List<ShareOwnership>
+
+    @Query("SELECT * FROM share_ownerships WHERE shareId IN (:shareIds)")
+    suspend fun getOwnershipsForShares(shareIds: List<Long>): List<ShareOwnership>
+
+    @Insert
     suspend fun insertTransaction(tx: FundTransaction)
 
     @Query("SELECT EXISTS(SELECT 1 FROM transactions WHERE smsHash = :hash)")
     suspend fun isSmsAlreadyProcessed(hash: String): Boolean
+
+    @Query("SELECT * FROM transactions WHERE cycleId = :cycleId ORDER BY timestamp DESC")
+    suspend fun getTransactionsForCycle(cycleId: Long): List<FundTransaction>
 
     @Query("SELECT * FROM transactions WHERE cycleId = :cycleId AND monthNumber = :month ORDER BY timestamp DESC")
     suspend fun getTransactionsForMonth(cycleId: Long, month: Int): List<FundTransaction>

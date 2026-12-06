@@ -44,14 +44,30 @@ data class Cycle(
     val status: CycleStatus = CycleStatus.ACTIVE
 )
 
+/**
+ * هر رکورد Share یک سهم کامل در قرعه‌کشی است که می‌تواند متعلق به یک نفر (۱۰۰٪)
+ * یا مشترک بین چند نفر (با درصدهای مشخص در جدول ShareOwnership) باشد.
+ */
 @Entity(tableName = "shares")
 data class Share(
     @PrimaryKey(autoGenerate = true) val shareId: Long = 0,
     val cycleId: Long,
-    val memberId: Long,
+    val shareLabel: String = "",                // مثلاً "سهم مستقل" یا "سهم مشترک گروه الف"
+    val isSharedGroup: Boolean = false,         // آیا این سهم بین چند نفر تقسیم شده است؟
     val isManagerPriority: Boolean = false,
     val isPrevCycleLastWinner: Boolean = false,
     val wonInMonth: Int? = null
+)
+
+/**
+ * جدول مالکیت و وابستگی شرکای هر سهم (پشتیبانی از سهم‌های مستقل ۱۰۰٪ و سهم‌های مشترک کسری)
+ */
+@Entity(tableName = "share_ownerships")
+data class ShareOwnership(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val shareId: Long,
+    val memberId: Long,
+    val percentage: Double // مثلاً 100.0 برای سهم کامل، یا 50.0 و 50.0 برای سهم مشترک بین دو نفر
 )
 
 @Entity(tableName = "transactions")

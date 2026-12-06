@@ -9,6 +9,7 @@ import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +38,7 @@ import com.hamsood.fundmanager.domain.MemberMonthlyPayout
 import com.hamsood.fundmanager.sms.SmsTransactionReader
 import com.hamsood.fundmanager.util.PersianFormatHelper
 import kotlinx.coroutines.launch
+import kotlin.math.roundToLong
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,12 +47,14 @@ fun MainAppScreen(
     lotteryEngine: LotteryEngine,
     smsReader: SmsTransactionReader
 ) {
+    // 0: داشبورد، 1: اعضا و تسویه، 2: پیامک‌ها، 3: گردش مالی، 4: تنظیمات
     var selectedTab by remember { mutableIntStateOf(0) }
     var activeCycle by remember { mutableStateOf<Cycle?>(null) }
     var allCycles by remember { mutableStateOf<List<Cycle>>(emptyList()) }
     var settings by remember { mutableStateOf<FundSettings?>(null) }
     var allShares by remember { mutableStateOf<List<Share>>(emptyList()) }
-    var monthTransactions by remember { mutableStateOf<List<FundTransaction>>(emptyList()) }
+    var allOwnerships by remember { mutableStateOf<List<ShareOwnership>>(emptyList()) }
+    var cycleTransactions by remember { mutableStateOf<List<FundTransaction>>(emptyList()) }
     var allTransactions by remember { mutableStateOf<List<FundTransaction>>(emptyList()) }
     var memberAccounts by remember { mutableStateOf<List<MemberAccount>>(emptyList()) }
     val members by dao.getAllMembersFlow().collectAsState(initial = emptyList())
@@ -60,11 +64,12 @@ fun MainAppScreen(
         allCycles = dao.getAllCycles()
         memberAccounts = dao.getAllMemberAccounts()
         allTransactions = dao.getAllTransactions()
+        allOwnerships = dao.getAllShareOwnerships()
         val cycle = dao.getActiveCycle()
         activeCycle = cycle
         if (cycle != null) {
             allShares = dao.getSharesByCycle(cycle.cycleId)
-            monthTransactions = dao.getTransactionsForMonth(cycle.cycleId, cycle.currentMonth)
+            cycleTransactions = dao.getTransactionsForCycle(cycle.cycleId)
         }
     }
 
@@ -110,25 +115,31 @@ fun MainAppScreen(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                    label = { Text("داشبورد", fontSize = 11.sp) }
+                    label = { Text("داشبورد", fontSize = 10.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Sms, contentDescription = null) },
-                    label = { Text("پیامک‌ها", fontSize = 11.sp) }
+                    icon = { Icon(Icons.Default.Groups, contentDescription = null) },
+                    label = { Text("اعضا و تسویه", fontSize = 10.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.ReceiptLong, contentDescription = null) },
-                    label = { Text("گردش مالی", fontSize = 11.sp) }
+                    icon = { Icon(Icons.Default.Sms, contentDescription = null) },
+                    label = { Text("پیامک‌ها", fontSize = 10.sp) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.ReceiptLong, contentDescription = null) },
+                    label = { Text("گردش مالی", fontSize = 10.sp) }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text("تنظیمات", fontSize = 11.sp) }
+                    label = { Text("تنظیمات", fontSize = 10.sp) }
                 )
             }
         }
@@ -143,26 +154,34 @@ fun MainAppScreen(
                 0 -> DashboardTab(
                     activeCycle = activeCycle,
                     allShares = allShares,
-                    monthTransactions = monthTransactions,
+                    allOwnerships = allOwnerships,
+                    cycleTransactions = cycleTransactions,
                     members = members,
                     dao = dao,
                     lotteryEngine = lotteryEngine,
                     onDataChanged = { refreshAllData() },
-                    onNavigateToSettings = { selectedTab = 3 }
+                    onNavigateToSettings = { selectedTab = 4 }
                 )
-                1 -> SmsManagerTab(
+                1 -> MembersStatusTab(
                     activeCycle = activeCycle,
-                    monthTransactions = monthTransactions,
+                    members = members,
+                    allShares = allShares,
+                    allOwnerships = allOwnerships,
+                    allTransactions = allTransactions
+                )
+                2 -> SmsManagerTab(
+                    activeCycle = activeCycle,
+                    cycleTransactions = cycleTransactions,
                     members = members,
                     dao = dao,
                     smsReader = smsReader,
                     onDataChanged = { refreshAllData() }
                 )
-                2 -> LedgerTab(
+                3 -> LedgerTab(
                     allTransactions = allTransactions,
                     members = members
                 )
-                3 -> SettingsTab(
+                4 -> SettingsTab(
                     dao = dao,
                     currentSettings = settings,
                     activeCycle = activeCycle,
@@ -170,6 +189,7 @@ fun MainAppScreen(
                     members = members,
                     memberAccounts = memberAccounts,
                     allShares = allShares,
+                    allOwnerships = allOwnerships,
                     onDataChanged = { refreshAllData() }
                 )
             }
@@ -181,7 +201,8 @@ fun MainAppScreen(
 fun DashboardTab(
     activeCycle: Cycle?,
     allShares: List<Share>,
-    monthTransactions: List<FundTransaction>,
+    allOwnerships: List<ShareOwnership>,
+    cycleTransactions: List<FundTransaction>,
     members: List<Member>,
     dao: FundDao,
     lotteryEngine: LotteryEngine,
@@ -226,8 +247,8 @@ fun DashboardTab(
     val progressRatio = if (totalSharesCount > 0) drawnSharesCount.toFloat() / totalSharesCount.toFloat() else 0f
 
     val totalMonthlyExpectedRial = totalSharesCount * activeCycle.shareAmountRial
-    val collectedThisMonthRial = monthTransactions
-        .filter { it.type == TransactionType.DEPOSIT }
+    val collectedThisMonthRial = cycleTransactions
+        .filter { it.monthNumber == activeCycle.currentMonth && it.type == TransactionType.DEPOSIT }
         .sumOf { it.amountRial }
 
     LazyColumn(
@@ -272,7 +293,7 @@ fun DashboardTab(
                         }
 
                         Text(
-                            text = "مبلغ هر سهم: ${PersianFormatHelper.formatRialAsToman(activeCycle.shareAmountRial)}",
+                            text = "مبلغ هر سهم کامل: ${PersianFormatHelper.formatRialAsToman(activeCycle.shareAmountRial)}",
                             color = Color.White.copy(alpha = 0.92f),
                             fontSize = 14.sp
                         )
@@ -344,7 +365,7 @@ fun DashboardTab(
                             val result = lotteryEngine.runMonthlyDrawAndProcessCycle(activeCycle)
                             result.onSuccess { list ->
                                 payouts = list
-                                statusMessage = "قرعه‌کشی انجام شد و مبالغ تسویه برندگان از موجودی ماه کسر و در گردش مالی ثبت گردید."
+                                statusMessage = "قرعه‌کشی انجام شد و مبالغ برندگان (شامل سهم‌های مستقل و مشترک) محاسبه و تسویه شد."
                                 onDataChanged()
                             }.onFailure { err ->
                                 statusMessage = "خطا: ${err.message}"
@@ -393,12 +414,17 @@ fun DashboardTab(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("برنده: ${item.memberName}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(
-                            "سهم برنده شده: ${PersianFormatHelper.toPersianDigits(item.wonSharesCountInThisMonth.toString())} سهم (از کل ${PersianFormatHelper.toPersianDigits(item.totalSharesInCycle.toString())} سهم)",
+                            "میزان سهم برنده شده: ${PersianFormatHelper.formatShareUnits(item.wonShareUnitsInThisMonth)} سهم (از کل ${PersianFormatHelper.formatShareUnits(item.totalShareUnitsInCycle)} سهم)",
                             fontSize = 13.sp,
                             color = Color.DarkGray
                         )
                         Text(
-                            "مبلغ قابل پرداخت: ${PersianFormatHelper.formatRialAsToman(item.payableAmountRial)}",
+                            "جزئیات و وابستگی: ${item.dependencyNote}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF0369A1)
+                        )
+                        Text(
+                            "مبلغ قابل پرداخت به این فرد: ${PersianFormatHelper.formatRialAsToman(item.payableAmountRial)}",
                             color = EmeraldPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
@@ -439,10 +465,207 @@ fun DashboardTab(
     }
 }
 
+/**
+ * تب جدید: وضعیت اعضای صندوق، تعداد سهم (مستقل و مشترک)، وضعیت تسویه ماه جاری و سوابق فردی
+ */
+@Composable
+fun MembersStatusTab(
+    activeCycle: Cycle?,
+    members: List<Member>,
+    allShares: List<Share>,
+    allOwnerships: List<ShareOwnership>,
+    allTransactions: List<FundTransaction>
+) {
+    var selectedMemberForHistory by remember { mutableStateOf<Member?>(null) }
+    val membersMap = members.associateBy { it.memberId }
+    val cycleShareIds = allShares.map { it.shareId }.toSet()
+    val cycleOwnerships = allOwnerships.filter { it.shareId in cycleShareIds }
+    val sharesMap = allShares.associateBy { it.shareId }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Groups, contentDescription = null, tint = EmeraldPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("وضعیت سهام و تسویه ماهانه اعضا", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldDark)
+                    }
+                    Text(
+                        text = "برای مشاهده ریز سوابق واریز و دریافت وام هر فرد، روی کارت او کلیک کنید.",
+                        fontSize = 12.sp,
+                        color = Color.Gray
+                    )
+                }
+            }
+        }
+
+        items(members) { member ->
+            val memberOwns = cycleOwnerships.filter { it.memberId == member.memberId }
+            val totalUnits = memberOwns.sumOf { it.percentage / 100.0 }
+            val expectedMonthlyRial = if (activeCycle != null) (totalUnits * activeCycle.shareAmountRial).roundToLong() else 0L
+            val paidThisMonthRial = if (activeCycle != null) {
+                allTransactions.filter {
+                    it.cycleId == activeCycle.cycleId &&
+                        it.monthNumber == activeCycle.currentMonth &&
+                        it.memberId == member.memberId &&
+                        it.type == TransactionType.DEPOSIT
+                }.sumOf { it.amountRial }
+            } else 0L
+
+            val isSettled = expectedMonthlyRial > 0L && paidThisMonthRial >= expectedMonthlyRial
+
+            // یافتن وابستگی‌های مشترک این فرد
+            val sharedDependencies = memberOwns.mapNotNull { own ->
+                val sh = sharesMap[own.shareId]
+                if (sh != null && sh.isSharedGroup) {
+                    val coOwners = cycleOwnerships.filter { it.shareId == sh.shareId }
+                        .joinToString(" + ") { o -> "${membersMap[o.memberId]?.fullName ?: "عضو"} (${o.percentage.toInt()}٪)" }
+                    "سهم مشترک [${sh.shareLabel}]: $coOwners"
+                } else null
+            }
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedMemberForHistory = member },
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = EmeraldPrimary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = member.fullName + if (member.isManager) " (مدیر)" else "",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        }
+
+                        Surface(
+                            color = if (isSettled) EmeraldContainer else Color(0xFFFEF3C7),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isSettled) Icons.Default.CheckCircle else Icons.Default.Schedule,
+                                    contentDescription = null,
+                                    tint = if (isSettled) EmeraldDark else Color(0xFFB45309),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isSettled) "تسویه ماه جاری" else "در انتظار تسویه",
+                                    color = if (isSettled) EmeraldDark else Color(0xFFB45309),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "مجموع سهام: ${PersianFormatHelper.formatShareUnits(totalUnits)} سهم | تعهد ماه جاری: ${PersianFormatHelper.formatRialAsToman(expectedMonthlyRial)}",
+                        fontSize = 13.sp,
+                        color = Color.DarkGray
+                    )
+                    Text(
+                        text = "پرداخت‌شده در ماه جاری: ${PersianFormatHelper.formatRialAsToman(paidThisMonthRial)}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSettled) EmeraldPrimary else Color(0xFFB45309)
+                    )
+
+                    sharedDependencies.forEach { dep ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Link, contentDescription = null, tint = Color(0xFF0369A1), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(dep, fontSize = 12.sp, color = Color(0xFF0369A1), fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // دیالوگ نمایش ریز سوابق واریز و برداشت (دریافت وام) هر فرد
+    if (selectedMemberForHistory != null) {
+        val m = selectedMemberForHistory!!
+        val memberTxs = allTransactions.filter { it.memberId == m.memberId }
+        val totalDeposits = memberTxs.filter { it.type == TransactionType.DEPOSIT }.sumOf { it.amountRial }
+        val totalPayouts = memberTxs.filter { it.type == TransactionType.PAYOUT }.sumOf { it.amountRial }
+
+        AlertDialog(
+            onDismissRequest = { selectedMemberForHistory = null },
+            title = { Text("سوابق مالی: ${m.fullName}") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("مجموع واریزی‌های عضو: ${PersianFormatHelper.formatRialAsToman(totalDeposits)}", color = EmeraldPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("مجموع وام دریافتی (قرعه‌کشی): ${PersianFormatHelper.formatRialAsToman(totalPayouts)}", color = Color(0xFFB91C1C), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    HorizontalDivider()
+
+                    if (memberTxs.isEmpty()) {
+                        Text("هنوز تراکنشی برای این عضو ثبت نشده است.", fontSize = 12.sp, color = Color.Gray)
+                    } else {
+                        memberTxs.forEach { tx ->
+                            val isDep = tx.type == TransactionType.DEPOSIT
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                Text(
+                                    text = (if (isDep) "واریز (+): " else "دریافت وام (-): ") + PersianFormatHelper.formatRialAsToman(tx.amountRial),
+                                    color = if (isDep) EmeraldPrimary else Color(0xFFB91C1C),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "ماه ${PersianFormatHelper.toPersianDigits(tx.monthNumber.toString())} | ${PersianFormatHelper.formatTimestampPersian(tx.timestamp)}",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray
+                                )
+                            }
+                            HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedMemberForHistory = null }) { Text("بستن") }
+            }
+        )
+    }
+}
+
+/**
+ * تب پیامک‌ها: نمایش دائمی تمام پیامک‌های دریافت‌شده به همراه فرد نسبت‌داده‌شده حتی بدون پیامک جدید
+ */
 @Composable
 fun SmsManagerTab(
     activeCycle: Cycle?,
-    monthTransactions: List<FundTransaction>,
+    cycleTransactions: List<FundTransaction>,
     members: List<Member>,
     dao: FundDao,
     smsReader: SmsTransactionReader,
@@ -460,11 +683,14 @@ fun SmsManagerTab(
             scope.launch {
                 val res = smsReader.syncSmsTransactions(
                     cycleId = activeCycle.cycleId,
-                    monthNumber = activeCycle.currentMonth,
-                    fromTimestamp = System.currentTimeMillis() - (45L * 24 * 60 * 60 * 1000)
+                    monthNumber = activeCycle.currentMonth
                 )
                 res.onSuccess { count ->
-                    message = "${PersianFormatHelper.toPersianDigits(count.toString())} پیامک واریزی جدید خوانده شد."
+                    message = if (count > 0) {
+                        "${PersianFormatHelper.toPersianDigits(count.toString())} پیامک واریزی جدید خوانده شد."
+                    } else {
+                        "پیامک جدیدی یافت نشد؛ لیست کامل پیامک‌های ثبت‌شده قبلی در پایین نمایش داده شده است."
+                    }
                     onDataChanged()
                 }.onFailure { err ->
                     message = err.message ?: "خطا در خواندن پیامک‌ها"
@@ -476,7 +702,8 @@ fun SmsManagerTab(
     }
 
     val membersMap = members.associateBy { it.memberId }
-    val smsDeposits = monthTransactions.filter { it.type == TransactionType.DEPOSIT }
+    // نمایش تمام پیامک‌های بانکی دریافت‌شده در کل دوره (بدون حذف پس از یکبار نمایش)
+    val allSmsDeposits = cycleTransactions.filter { it.source == PaymentSource.SMS_AUTO }
 
     LazyColumn(
         modifier = Modifier
@@ -496,11 +723,14 @@ fun SmsManagerTab(
                         scope.launch {
                             val res = smsReader.syncSmsTransactions(
                                 cycleId = activeCycle.cycleId,
-                                monthNumber = activeCycle.currentMonth,
-                                fromTimestamp = System.currentTimeMillis() - (45L * 24 * 60 * 60 * 1000)
+                                monthNumber = activeCycle.currentMonth
                             )
                             res.onSuccess { count ->
-                                message = "${PersianFormatHelper.toPersianDigits(count.toString())} پیامک واریزی جدید خوانده شد."
+                                message = if (count > 0) {
+                                    "${PersianFormatHelper.toPersianDigits(count.toString())} پیامک واریزی جدید خوانده شد."
+                                } else {
+                                    "پیامک جدیدی وجود ندارد؛ سوابق پیامک‌های قبلی در پایین نمایش داده شده است."
+                                }
                                 onDataChanged()
                             }.onFailure { err ->
                                 message = err.message ?: "خطا در خواندن پیامک‌ها"
@@ -518,7 +748,7 @@ fun SmsManagerTab(
             ) {
                 Icon(Icons.Default.Sync, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("بارگذاری و اسکن پیامک‌های بانکی", fontWeight = FontWeight.Bold)
+                Text("بررسی پیامک‌های جدید بانکی", fontWeight = FontWeight.Bold)
             }
         }
 
@@ -532,14 +762,14 @@ fun SmsManagerTab(
 
         item {
             Text(
-                text = "لیست واریزی‌های ماه جاری (${PersianFormatHelper.toPersianDigits(smsDeposits.size.toString())} مورد):",
+                text = "سوابق پیامک‌های واریزی ثبت‌شده (${PersianFormatHelper.toPersianDigits(allSmsDeposits.size.toString())} پیامک):",
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
                 color = EmeraldDark
             )
         }
 
-        items(smsDeposits) { tx ->
+        items(allSmsDeposits) { tx ->
             val assignedMember = tx.memberId?.let { membersMap[it] }
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -561,7 +791,7 @@ fun SmsManagerTab(
                             color = EmeraldPrimary
                         )
                         Text(
-                            text = PersianFormatHelper.formatTimestampPersian(tx.timestamp),
+                            text = "ماه ${PersianFormatHelper.toPersianDigits(tx.monthNumber.toString())} | ${PersianFormatHelper.formatTimestampPersian(tx.timestamp)}",
                             fontSize = 11.sp,
                             color = Color.Gray
                         )
@@ -574,19 +804,39 @@ fun SmsManagerTab(
                     )
 
                     if (!tx.rawSmsBody.isNullOrBlank()) {
-                        Text(text = tx.rawSmsBody, fontSize = 11.sp, color = Color.Gray, maxLines = 2)
+                        Surface(
+                            color = BackgroundLight,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = tx.rawSmsBody,
+                                modifier = Modifier.padding(8.dp),
+                                fontSize = 11.sp,
+                                color = Color.DarkGray
+                            )
+                        }
                     }
 
                     if (assignedMember != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "واریزکننده: ${assignedMember.fullName}",
-                                color = EmeraldDark,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "نسبت داده شده به: ${assignedMember.fullName}",
+                                    color = EmeraldDark,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            TextButton(onClick = { transactionToAssign = tx }) {
+                                Text("تغییر فرد", fontSize = 11.sp)
+                            }
                         }
                     } else {
                         Row(
@@ -625,7 +875,7 @@ fun SmsManagerTab(
                     if (saveAccountForFuture && !iden.isNullOrBlank() && iden != "نامشخص" && iden != "MANUAL") {
                         dao.insertMemberAccount(MemberAccount(memberId = selectedMember.memberId, accountOrCardIdentifier = iden))
                     }
-                    message = "تراکنش به نام «${selectedMember.fullName}» ثبت شد."
+                    message = "پیامک به نام «${selectedMember.fullName}» ثبت و در موجودی او لحاظ شد."
                     transactionToAssign = null
                     onDataChanged()
                 }
@@ -669,7 +919,7 @@ fun AssignMemberDialog(
         },
         confirmButton = {
             Button(onClick = { selectedMember?.let { onAssign(it, saveAccount) } }) {
-                Text("تأیید و ثبت در موجودی")
+                Text("تأیید و ثبت")
             }
         },
         dismissButton = {
@@ -708,7 +958,7 @@ fun LedgerTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("خلاصه گردش مالی کل صندوق", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldDark)
+                        Text("گردش مالی کل صندوق", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldDark)
                         Button(
                             onClick = { exportTransactionsCsv(context, allTransactions, membersMap) },
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
@@ -716,7 +966,7 @@ fun LedgerTab(
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("خروجی اکسل / اشتراک", fontSize = 12.sp)
+                            Text("خروجی اکسل", fontSize = 12.sp)
                         }
                     }
 
@@ -806,6 +1056,7 @@ fun SettingsTab(
     members: List<Member>,
     memberAccounts: List<MemberAccount>,
     allShares: List<Share>,
+    allOwnerships: List<ShareOwnership>,
     onDataChanged: suspend () -> Unit
 ) {
     val context = LocalContext.current
@@ -831,6 +1082,9 @@ fun SettingsTab(
     var newMemberAccount by remember { mutableStateOf("") }
     var newMemberSharesCount by remember { mutableStateOf("1") }
     var newMemberIsManager by remember { mutableStateOf(false) }
+
+    // حالت ساخت سهم مشترک (تقسیم یک سهم بین چند نفر)
+    var showSharedGroupDialog by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf("") }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
@@ -877,6 +1131,7 @@ fun SettingsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // کارت ۱: تنظیمات اصلی
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -889,14 +1144,15 @@ fun SettingsTab(
                     Text("اطلاعات و تنظیمات صندوق", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldDark)
                 }
 
-                OutlinedTextField(value = fundName, onValueChange = { fundName = it }, label = { Text("نام صندوق") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = smsSender, onValueChange = { smsSender = it }, label = { Text("سرشماره پیامک بانک (مثلاً BankMehr)") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = fundAccount, onValueChange = { fundAccount = it }, label = { Text("شماره حساب اختصاصی صندوق") }, modifier = Modifier.fillMaxWidth())
+                VoiceOutlinedTextField(value = fundName, onValueChange = { fundName = it }, label = "نام صندوق", modifier = Modifier.fillMaxWidth())
+                VoiceOutlinedTextField(value = smsSender, onValueChange = { smsSender = it }, label = "سرشماره پیامک بانک", modifier = Modifier.fillMaxWidth())
+                VoiceOutlinedTextField(value = fundAccount, onValueChange = { fundAccount = it }, label = "شماره حساب اختصاصی صندوق", isNumeric = true, modifier = Modifier.fillMaxWidth())
 
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = expectedMembersStr,
                     onValueChange = { expectedMembersStr = it.filter { c -> c.isDigit() } },
-                    label = { Text("تعداد کل اعضای هدف صندوق") },
+                    label = "تعداد کل اعضای هدف صندوق",
+                    isNumeric = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -932,7 +1188,7 @@ fun SettingsTab(
                                     fingerprintEnabled = fingerprintEnabled
                                 )
                             )
-                            feedbackMsg = "تنظیمات صندوق با موفقیت ذخیره شد."
+                            feedbackMsg = "تنظیمات صندوق ذخیره شد."
                             onDataChanged()
                         }
                     },
@@ -946,6 +1202,7 @@ fun SettingsTab(
             }
         }
 
+        // کارت ۲: افزودن عضو با سهم مستقل یا ساخت سهم مشترک (گروهی)
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -960,7 +1217,7 @@ fun SettingsTab(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.PersonAdd, contentDescription = null, tint = EmeraldPrimary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("افزودن عضو جدید", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldDark)
+                        Text("ثبت عضو و سهام", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldDark)
                     }
                     OutlinedButton(onClick = { contactPickerLauncher.launch(null) }) {
                         Icon(Icons.Default.Contacts, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -969,24 +1226,27 @@ fun SettingsTab(
                     }
                 }
 
-                OutlinedTextField(value = newMemberName, onValueChange = { newMemberName = it }, label = { Text("نام و نام خانوادگی") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
+                VoiceOutlinedTextField(value = newMemberName, onValueChange = { newMemberName = it }, label = "نام و نام خانوادگی", modifier = Modifier.fillMaxWidth())
+                VoiceOutlinedTextField(
                     value = newMemberPhone,
                     onValueChange = { newMemberPhone = it },
-                    label = { Text("شماره همراه (جهت اطلاع‌رسانی)") },
+                    label = "شماره همراه",
+                    isNumeric = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = newMemberAccount,
                     onValueChange = { newMemberAccount = it },
-                    label = { Text("شماره حساب یا ۴ رقم آخر کارت") },
+                    label = "شماره حساب یا ۴ رقم آخر کارت",
+                    isNumeric = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = newMemberSharesCount,
                     onValueChange = { newMemberSharesCount = it.filter { c -> c.isDigit() } },
-                    label = { Text("تعداد سهم این عضو") },
+                    label = "تعداد سهم مستقل (عدد ۰ اگر فقط در سهم مشترک است)",
+                    isNumeric = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1015,22 +1275,29 @@ fun SettingsTab(
                                         )
                                     )
                                 }
-                                val count = (newMemberSharesCount.toIntOrNull() ?: 1).coerceAtLeast(1)
+                                val count = (newMemberSharesCount.toIntOrNull() ?: 0).coerceAtLeast(0)
                                 activeCycle?.let { cyc ->
-                                    val newShares = List(count) { idx ->
-                                        Share(
-                                            cycleId = cyc.cycleId,
-                                            memberId = mId,
-                                            isManagerPriority = (idx == 0 && newMemberIsManager)
-                                        )
+                                    if (count > 0) {
+                                        repeat(count) { idx ->
+                                            val sId = dao.insertShare(
+                                                Share(
+                                                    cycleId = cyc.cycleId,
+                                                    shareLabel = "سهم مستقل ${newMemberName.trim()}",
+                                                    isSharedGroup = false,
+                                                    isManagerPriority = (idx == 0 && newMemberIsManager)
+                                                )
+                                            )
+                                            dao.insertShareOwnerships(
+                                                listOf(ShareOwnership(shareId = sId, memberId = mId, percentage = 100.0))
+                                            )
+                                        }
+                                        val updatedTotalShares = allShares.size + count
+                                        val newTotalMonths = (updatedTotalShares / cyc.winnersPerMonth).coerceAtLeast(1)
+                                        dao.updateCycle(cyc.copy(totalMonths = newTotalMonths))
                                     }
-                                    dao.insertShares(newShares)
-                                    val updatedTotalShares = allShares.size + count
-                                    val newTotalMonths = (updatedTotalShares / cyc.winnersPerMonth).coerceAtLeast(1)
-                                    dao.updateCycle(cyc.copy(totalMonths = newTotalMonths))
                                 }
 
-                                feedbackMsg = "عضو «$newMemberName» با $count سهم ثبت شد."
+                                feedbackMsg = "عضو «$newMemberName» ثبت شد."
                                 newMemberName = ""
                                 newMemberPhone = ""
                                 newMemberAccount = ""
@@ -1047,9 +1314,21 @@ fun SettingsTab(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("ثبت عضو در صندوق")
                 }
+
+                if (activeCycle != null && members.size >= 2) {
+                    OutlinedButton(
+                        onClick = { showSharedGroupDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.GroupWork, contentDescription = null, tint = Color(0xFF0369A1))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("تعریف سهم مشترک (تقسیم ۱ سهم بین چند عضو)", color = Color(0xFF0369A1), fontSize = 12.sp)
+                    }
+                }
             }
         }
 
+        // کارت ۳: راه‌اندازی دوره اول (اگر هنوز دوره‌ای ساخته نشده)
         if (activeCycle == null) {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -1059,10 +1338,11 @@ fun SettingsTab(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("راه‌اندازی دوره اول صندوق", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = EmeraldDark)
 
-                    OutlinedTextField(
+                    VoiceOutlinedTextField(
                         value = shareAmountRialStr,
                         onValueChange = { shareAmountRialStr = it.filter { c -> c.isDigit() } },
-                        label = { Text("مبلغ هر سهم (به ریال وارد کنید)") },
+                        label = "مبلغ هر سهم کامل (به ریال وارد کنید)",
+                        isNumeric = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1073,10 +1353,11 @@ fun SettingsTab(
                         fontSize = 12.sp
                     )
 
-                    OutlinedTextField(
+                    VoiceOutlinedTextField(
                         value = winnersPerMonthStr,
                         onValueChange = { winnersPerMonthStr = it.filter { c -> c.isDigit() } },
-                        label = { Text("تعداد سهم قابل قرعه‌کشی در هر ماه") },
+                        label = "تعداد سهم قابل قرعه‌کشی در هر ماه",
+                        isNumeric = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1084,7 +1365,7 @@ fun SettingsTab(
                     Button(
                         onClick = {
                             if (members.isEmpty()) {
-                                feedbackMsg = "ابتدا حداقل یک عضو را در بخش بالا ثبت کنید."
+                                feedbackMsg = "ابتدا اعضای صندوق را در بخش بالا ثبت کنید."
                                 return@Button
                             }
                             scope.launch {
@@ -1099,13 +1380,22 @@ fun SettingsTab(
                                     )
                                 )
                                 var managerSet = false
-                                val shares = members.map { m ->
+                                members.forEach { m ->
                                     val setPrio = !managerSet && m.isManager
                                     if (setPrio) managerSet = true
-                                    Share(cycleId = cId, memberId = m.memberId, isManagerPriority = setPrio)
+                                    val sId = dao.insertShare(
+                                        Share(
+                                            cycleId = cId,
+                                            shareLabel = "سهم مستقل ${m.fullName}",
+                                            isSharedGroup = false,
+                                            isManagerPriority = setPrio
+                                        )
+                                    )
+                                    dao.insertShareOwnerships(
+                                        listOf(ShareOwnership(shareId = sId, memberId = m.memberId, percentage = 100.0))
+                                    )
                                 }
-                                dao.insertShares(shares)
-                                feedbackMsg = "دوره اول صندوق با موفقیت آغاز شد."
+                                feedbackMsg = "دوره اول آغاز شد. (اکنون می‌توانید سهم‌های مشترک یا اضافی نیز تعریف کنید)"
                                 onDataChanged()
                             }
                         },
@@ -1126,7 +1416,11 @@ fun SettingsTab(
             }
         }
 
+        // کارت ۴: نمایش لیست اعضای ثبت‌شده
         if (members.isNotEmpty()) {
+            val cycleShareIds = allShares.map { it.shareId }.toSet()
+            val cycleOwns = allOwnerships.filter { it.shareId in cycleShareIds }
+
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -1134,7 +1428,7 @@ fun SettingsTab(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "لیست اعضای ثبت‌شده (${PersianFormatHelper.toPersianDigits(members.size.toString())} عضو | ${PersianFormatHelper.toPersianDigits(allShares.size.toString())} سهم)",
+                        text = "اعضای ثبت‌شده (${PersianFormatHelper.toPersianDigits(members.size.toString())} عضو | ${PersianFormatHelper.toPersianDigits(allShares.size.toString())} سهم کل)",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         color = EmeraldDark
@@ -1142,7 +1436,7 @@ fun SettingsTab(
                     HorizontalDivider()
                     members.forEach { member ->
                         val mAccounts = memberAccounts.filter { it.memberId == member.memberId }.joinToString("، ") { it.accountOrCardIdentifier }
-                        val mSharesCount = allShares.count { it.memberId == member.memberId }
+                        val mUnits = cycleOwns.filter { it.memberId == member.memberId }.sumOf { it.percentage / 100.0 }
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1154,7 +1448,7 @@ fun SettingsTab(
                                     fontSize = 14.sp
                                 )
                                 Text(
-                                    text = "${PersianFormatHelper.toPersianDigits(mSharesCount.toString())} سهم",
+                                    text = "${PersianFormatHelper.formatShareUnits(mUnits)} سهم",
                                     color = EmeraldPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -1172,33 +1466,112 @@ fun SettingsTab(
                 }
             }
         }
+    }
 
-        if (allCycles.isNotEmpty()) {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("تاریخچه دوره‌های صندوق", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = EmeraldDark)
-                    allCycles.forEach { cyc ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("دوره ${PersianFormatHelper.toPersianDigits(cyc.cycleNumber.toString())} (${PersianFormatHelper.formatRialAsToman(cyc.shareAmountRial)})", fontSize = 13.sp)
-                            Text(
-                                text = if (cyc.status == CycleStatus.ACTIVE) "در حال اجرا" else "تکمیل‌شده",
-                                color = if (cyc.status == CycleStatus.ACTIVE) EmeraldPrimary else Color.Gray,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
+    if (showSharedGroupDialog && activeCycle != null) {
+        CreateSharedShareDialog(
+            members = members,
+            onDismiss = { showSharedGroupDialog = false },
+            onConfirm = { label, selectedPartners ->
+                scope.launch {
+                    val newShareId = dao.insertShare(
+                        Share(
+                            cycleId = activeCycle.cycleId,
+                            shareLabel = label.ifBlank { "گروه مشترک" },
+                            isSharedGroup = true,
+                            isManagerPriority = false
+                        )
+                    )
+                    val ownerships = selectedPartners.map { (mId, pct) ->
+                        ShareOwnership(shareId = newShareId, memberId = mId, percentage = pct)
                     }
+                    dao.insertShareOwnerships(ownerships)
+
+                    val updatedTotalShares = allShares.size + 1
+                    val newTotalMonths = (updatedTotalShares / activeCycle.winnersPerMonth).coerceAtLeast(1)
+                    dao.updateCycle(activeCycle.copy(totalMonths = newTotalMonths))
+
+                    feedbackMsg = "سهم مشترک «$label» بین ${selectedPartners.size} عضو ایجاد و به قرعه‌کشی اضافه شد."
+                    showSharedGroupDialog = false
+                    onDataChanged()
                 }
             }
-        }
+        )
     }
+}
+
+/**
+ * دیالوگ تعریف یک سهم مشترک بین ۲ یا چند نفر با تعیین درصد مالکیت هر فرد
+ */
+@Composable
+fun CreateSharedShareDialog(
+    members: List<Member>,
+    onDismiss: () -> Unit,
+    onConfirm: (String, List<Pair<Long, Double>>) -> Unit
+) {
+    var groupLabel by remember { mutableStateOf("گروه مشترک ۱") }
+    val percentagesMap = remember { mutableStateMapOf<Long, String>() }
+
+    val totalPercent = percentagesMap.values.sumOf { it.toDoubleOrNull() ?: 0.0 }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعریف سهم مشترک (تقسیم ۱ سهم)") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("جمع درصد شرکا باید دقیقاً ۱۰۰٪ باشد:", fontSize = 12.sp, color = Color.DarkGray)
+                VoiceOutlinedTextField(value = groupLabel, onValueChange = { groupLabel = it }, label = "عنوان سهم مشترک", modifier = Modifier.fillMaxWidth())
+                HorizontalDivider()
+
+                members.forEach { m ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(m.fullName, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                        OutlinedTextField(
+                            value = percentagesMap[m.memberId] ?: "",
+                            onValueChange = { percentagesMap[m.memberId] = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("درصد٪", fontSize = 11.sp) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(100.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "مجموع درصد وارد شده: ${PersianFormatHelper.toPersianDigits(totalPercent.toInt().toString())}٪",
+                    color = if (totalPercent == 100.0) EmeraldPrimary else Color(0xFFB91C1C),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = (totalPercent == 100.0),
+                onClick = {
+                    val partners = percentagesMap.mapNotNull { (mId, pctStr) ->
+                        val p = pctStr.toDoubleOrNull() ?: 0.0
+                        if (p > 0.0) (mId to p) else null
+                    }
+                    if (partners.size >= 2) {
+                        onConfirm(groupLabel, partners)
+                    }
+                }
+            ) { Text("ثبت سهم مشترک") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("انصراف") }
+        }
+    )
 }
 
 @Composable
@@ -1234,10 +1607,11 @@ fun ManualSettlementDialog(
                         Text(member.fullName)
                     }
                 }
-                OutlinedTextField(
+                VoiceOutlinedTextField(
                     value = amountRialText,
                     onValueChange = { amountRialText = it.filter { c -> c.isDigit() } },
-                    label = { Text("مبلغ واریزی (به ریال وارد کنید)") },
+                    label = "مبلغ واریزی (به ریال وارد کنید)",
+                    isNumeric = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 Text(

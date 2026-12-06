@@ -9,6 +9,7 @@ import com.hamsood.fundmanager.data.FundDao
 import com.hamsood.fundmanager.data.FundTransaction
 import com.hamsood.fundmanager.data.PaymentSource
 import com.hamsood.fundmanager.data.TransactionType
+import com.hamsood.fundmanager.util.PersianFormatHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
@@ -17,7 +18,7 @@ class SmsTransactionReader(
     private val context: Context,
     private val dao: FundDao
 ) {
-    suspend fun syncSmsTransactions(cycleId: Long, monthNumber: Int, fromTimestamp: Long): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun syncSmsTransactions(cycleId: Long, monthNumber: Int): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val hasPermission = ContextCompat.checkSelfPermission(
                 context,
@@ -39,18 +40,13 @@ class SmsTransactionReader(
 
             val senderFilter = settings.targetSmsSender.trim()
             val selection = if (senderFilter.isNotEmpty()) {
-                "${Telephony.Sms.ADDRESS} LIKE ? AND ${Telephony.Sms.DATE} >= ?"
+                "${Telephony.Sms.ADDRESS} LIKE ?"
             } else {
-                "${Telephony.Sms.DATE} >= ?"
+                null
             }
+            val selectionArgs = if (senderFilter.isNotEmpty()) arrayOf("%$senderFilter%") else null
 
-            val selectionArgs = if (senderFilter.isNotEmpty()) {
-                arrayOf("%$senderFilter%", fromTimestamp.toString())
-            } else {
-                arrayOf(fromTimestamp.toString())
-            }
-
-            context.contentResolver.query(uri, projection, selection, selectionArgs, "${Telephony.Sms.DATE} ASC")?.use { cursor ->
+            context.contentResolver.query(uri, projection, selection, selectionArgs, "${Telephony.Sms.DATE} DESC")?.use { cursor ->
                 val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
                 val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
                 if (bodyIdx == -1 || dateIdx == -1) return@use
@@ -60,7 +56,9 @@ class SmsTransactionReader(
                     val date = cursor.getLong(dateIdx)
 
                     val targetAcc = settings.targetAccountNumber.trim()
-                    if (targetAcc.isNotEmpty() && !normalizeDigits(body).contains(normalizeDigits(targetAcc))) {
+                    if (targetAcc.isNotEmpty() &&
+                        !PersianFormatHelper.normalizeDigits(body).contains(PersianFormatHelper.normalizeDigits(targetAcc))
+                    ) {
                         continue
                     }
 
@@ -73,7 +71,7 @@ class SmsTransactionReader(
                     val senderAccount = extractSenderAccount(body)
 
                     val matchedMemberId = memberAccounts.firstOrNull { acc ->
-                        val cleanAcc = normalizeDigits(acc.accountOrCardIdentifier).trim()
+                        val cleanAcc = PersianFormatHelper.normalizeDigits(acc.accountOrCardIdentifier).trim()
                         cleanAcc.isNotEmpty() && senderAccount != null && senderAccount.endsWith(cleanAcc)
                     }?.memberId
 
@@ -83,7 +81,7 @@ class SmsTransactionReader(
                             monthNumber = monthNumber,
                             memberId = matchedMemberId,
                             senderIdentifier = senderAccount ?: "نامشخص",
-                            rawSmsBody = body.take(160),
+                            rawSmsBody = body,
                             amountRial = amountRial,
                             type = TransactionType.DEPOSIT,
                             source = PaymentSource.SMS_AUTO,
@@ -103,12 +101,12 @@ class SmsTransactionReader(
     }
 
     private fun isDepositSms(text: String): Boolean {
-        val normalized = normalizeDigits(text)
+        val normalized = PersianFormatHelper.normalizeDigits(text)
         return normalized.contains("واریز") || normalized.contains("بستانکار") || normalized.contains("+")
     }
 
     private fun extractAmountRial(text: String): Long? {
-        val normalized = normalizeDigits(text).replace(",", "").replace("،", "")
+        val normalized = PersianFormatHelper.normalizeDigits(text).replace(",", "").replace("،", "")
         val rialPattern = Regex("(\\d{5,14})\\s*ریال")
         rialPattern.find(normalized)?.groupValues?.get(1)?.toLongOrNull()?.let { return it }
 
@@ -117,19 +115,9 @@ class SmsTransactionReader(
     }
 
     private fun extractSenderAccount(text: String): String? {
-        val normalized = normalizeDigits(text)
+        val normalized = PersianFormatHelper.normalizeDigits(text)
         val regex = Regex("(?:از|مبدا|کارت|حساب)[:\\s*]*(\\d{4,16})")
         return regex.find(normalized)?.groupValues?.get(1)
-    }
-
-    private fun normalizeDigits(input: String): String {
-        return input
-            .replace('۰', '0').replace('۱', '1').replace('۲', '2')
-            .replace('۳', '3').replace('۴', '4').replace('۵', '5')
-            .replace('۶', '6').replace('۷', '7').replace('۸', '8').replace('۹', '9')
-            .replace('٠', '0').replace('١', '1').replace('٢', '2')
-            .replace('٣', '3').replace('٤', '4').replace('٥', '5')
-            .replace('٦', '6').replace('٧', '7').replace('٨', '8').replace('٩', '9')
     }
 
     private fun sha256(input: String): String {

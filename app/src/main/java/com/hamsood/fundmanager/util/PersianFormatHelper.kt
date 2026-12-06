@@ -65,14 +65,33 @@ object PersianFormatHelper {
             .replace('9', '۹')
     }
 
+    fun normalizeDigits(input: String): String {
+        return input
+            .replace('۰', '0').replace('۱', '1').replace('۲', '2')
+            .replace('۳', '3').replace('۴', '4').replace('۵', '5')
+            .replace('۶', '6').replace('۷', '7').replace('۸', '8').replace('۹', '9')
+            .replace('٠', '0').replace('١', '1').replace('٢', '2')
+            .replace('٣', '3').replace('٤', '4').replace('٥', '5')
+            .replace('٦', '6').replace('٧', '7').replace('٨', '8').replace('٩', '9')
+    }
+
     fun formatRialAsToman(amountInRial: Long): String {
         val toman = amountInRial / 10L
         val formatted = String.format(Locale.US, "%,d", toman)
         return "${toPersianDigits(formatted)} تومان"
     }
 
+    fun formatShareUnits(units: Double): String {
+        val str = if (units % 1.0 == 0.0) {
+            units.toInt().toString()
+        } else {
+            String.format(Locale.US, "%.2f", units).trimEnd('0').trimEnd('.')
+        }
+        return toPersianDigits(str)
+    }
+
     fun rialInputToTomanWords(rialInput: String): String {
-        val cleanDigits = rialInput.filter { it.isDigit() }
+        val cleanDigits = normalizeDigits(rialInput).filter { it.isDigit() }
         val rial = cleanDigits.toLongOrNull() ?: return "صفر تومان"
         if (rial < 10L) return "کمتر از یک تومان (مبلغ را به ریال وارد کنید)"
         val toman = rial / 10L
