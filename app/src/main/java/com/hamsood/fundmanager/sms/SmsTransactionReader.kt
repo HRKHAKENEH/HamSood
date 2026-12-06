@@ -18,7 +18,7 @@ class SmsTransactionReader(
     private val context: Context,
     private val dao: FundDao
 ) {
-    suspend fun syncSmsTransactions(cycleId: Long, monthNumber: Int): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun syncCurrentMonthSmsTransactions(cycleId: Long, monthNumber: Int): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val hasPermission = ContextCompat.checkSelfPermission(
                 context,
@@ -34,17 +34,22 @@ class SmsTransactionReader(
 
             val memberAccounts = dao.getAllMemberAccounts()
             var newlyAddedCount = 0
+            val monthStartTimestamp = PersianFormatHelper.getCurrentMonthStartTimestamp()
 
             val uri = Telephony.Sms.Inbox.CONTENT_URI
             val projection = arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
 
             val senderFilter = settings.targetSmsSender.trim()
             val selection = if (senderFilter.isNotEmpty()) {
-                "${Telephony.Sms.ADDRESS} LIKE ?"
+                "${Telephony.Sms.ADDRESS} LIKE ? AND ${Telephony.Sms.DATE} >= ?"
             } else {
-                null
+                "${Telephony.Sms.DATE} >= ?"
             }
-            val selectionArgs = if (senderFilter.isNotEmpty()) arrayOf("%$senderFilter%") else null
+            val selectionArgs = if (senderFilter.isNotEmpty()) {
+                arrayOf("%$senderFilter%", monthStartTimestamp.toString())
+            } else {
+                arrayOf(monthStartTimestamp.toString())
+            }
 
             context.contentResolver.query(uri, projection, selection, selectionArgs, "${Telephony.Sms.DATE} DESC")?.use { cursor ->
                 val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)

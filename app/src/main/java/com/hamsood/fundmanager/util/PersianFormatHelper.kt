@@ -33,6 +33,12 @@ object PersianFormatHelper {
         return toPersianDigits("$jy/${jm.toString().padStart(2, '0')}/${jd.toString().padStart(2, '0')} - $timeStr")
     }
 
+    fun getCurrentMonthStartTimestamp(): Long {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -31)
+        return cal.timeInMillis
+    }
+
     private fun gregorianToJalali(gy: Int, gm: Int, gd: Int): Triple<Int, Int, Int> {
         val gdm = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
         val gy2 = if (gm > 2) gy + 1 else gy

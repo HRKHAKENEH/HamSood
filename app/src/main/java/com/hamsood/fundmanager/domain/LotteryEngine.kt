@@ -1,71 +1,35 @@
 package com.hamsood.fundmanager.domain
 
 import com.hamsood.fundmanager.data.*
-import java.security.SecureRandom
+import com.hamsood.fundmanager.util.PersianFormatHelper
 import kotlin.math.roundToLong
 
-data class MemberMonthlyPayout(
-    val memberId: Long,
-    val memberName: String,
-    val wonShareUnitsInThisMonth: Double,   // مثلاً 1.0 برای یک سهم کامل یا 0.5 برای نصف سهم مشترک
-    val totalShareUnitsInCycle: Double,
-    val payableAmountRial: Long,
-    val dependencyNote: String              // توضیح وابستگی در صورت برنده شدن سهم مشترک
-)
+class PhysicalDrawProcessor(private val dao: FundDao) {
 
-class LotteryEngine(private val dao: FundDao) {
-    private val secureRandom = SecureRandom()
-
-    suspend fun runMonthlyDrawAndProcessCycle(cycle: Cycle): Result<List<MemberMonthlyPayout>> {
+    suspend fun recordPhysicalDrawWinners(
+        cycle: Cycle,
+        selectedWinningShares: List<Share>
+    ): Result<List<WinnerPayoutRecord>> {
         if (cycle.status != CycleStatus.ACTIVE) {
             return Result.failure(Exception("این دوره قبلاً به پایان رسیده است."))
         }
+        if (selectedWinningShares.size != cycle.winnersPerMonth) {
+            return Result.failure(Exception("لطفاً دقیقاً ${cycle.winnersPerMonth} سهم برنده شده در قرعه‌کشی فیزیکی را انتخاب کنید."))
+        }
 
+        val settings = dao.getSettings()
+        val fundTitle = settings?.fundName?.ifBlank { "صندوق خانوادگی هم‌سود" } ?: "صندوق خانوادگی هم‌سود"
         val allShares = dao.getSharesByCycle(cycle.cycleId)
         val allOwnerships = dao.getOwnershipsForShares(allShares.map { it.shareId })
         val ownershipsByShare = allOwnerships.groupBy { it.shareId }
         val allMembers = dao.getAllMembers().associateBy { it.memberId }
-        val targetWinnersCount = cycle.winnersPerMonth
-
-        val selectedWinningShares = mutableListOf<Share>()
-
-        if (cycle.currentMonth == 1) {
-            val managerShare = allShares.firstOrNull { it.isManagerPriority && it.wonInMonth == null }
-            if (managerShare != null) {
-                selectedWinningShares.add(managerShare)
-            }
-
-            val remainingSlots = targetWinnersCount - selectedWinningShares.size
-            if (remainingSlots > 0) {
-                val prevLastWinnersPool = allShares.filter {
-                    it.isPrevCycleLastWinner && it.wonInMonth == null && it.shareId !in selectedWinningShares.map { s -> s.shareId }
-                }.shuffled(secureRandom)
-
-                selectedWinningShares.addAll(prevLastWinnersPool.take(remainingSlots))
-            }
-
-            val stillRemaining = targetWinnersCount - selectedWinningShares.size
-            if (stillRemaining > 0) {
-                val normalPool = allShares.filter {
-                    it.wonInMonth == null && it.shareId !in selectedWinningShares.map { s -> s.shareId }
-                }.shuffled(secureRandom)
-                selectedWinningShares.addAll(normalPool.take(stillRemaining))
-            }
-        } else {
-            val eligiblePool = allShares.filter { it.wonInMonth == null }.shuffled(secureRandom)
-            if (eligiblePool.size < targetWinnersCount) {
-                return Result.failure(Exception("تعداد سهم‌های باقی‌مانده کمتر از تعداد برندگان ماه است."))
-            }
-            selectedWinningShares.addAll(eligiblePool.take(targetWinnersCount))
-        }
 
         val updatedShares = selectedWinningShares.map { it.copy(wonInMonth = cycle.currentMonth) }
         dao.updateShares(updatedShares)
 
         val totalMonthlyPoolRial = allShares.size * cycle.shareAmountRial
-        val singleSharePayoutRial = totalMonthlyPoolRial / targetWinnersCount
+        val singleSharePayoutRial = totalMonthlyPoolRial / cycle.winnersPerMonth
 
-        // محاسبه سهم هر فرد بر اساس مالکیت‌های مستقل یا مشترک در سهم‌های برنده شده این ماه
         val memberWonUnits = mutableMapOf<Long, Double>()
         val memberPayableRial = mutableMapOf<Long, Long>()
         val memberNotes = mutableMapOf<Long, MutableList<String>>()
@@ -88,34 +52,36 @@ class LotteryEngine(private val dao: FundDao) {
             }
         }
 
-        val payouts = memberPayableRial.map { (memberId, payoutRial) ->
+        val createdRecords = mutableListOf<WinnerPayoutRecord>()
+
+        memberPayableRial.forEach { (memberId, payoutRial) ->
+            val member = allMembers[memberId]
+            val memberName = member?.fullName ?: "عضو گرامی"
             val wonUnits = memberWonUnits[memberId] ?: 0.0
-            val totalMemberUnits = allOwnerships.filter { it.memberId == memberId }.sumOf { it.percentage / 100.0 }
             val note = memberNotes[memberId]?.distinct()?.joinToString(" | ") ?: "سهم مستقل"
+            val formattedToman = PersianFormatHelper.formatRialAsToman(payoutRial)
+            val monthPersian = PersianFormatHelper.toPersianDigits(cycle.currentMonth.toString())
+            val shebaInfo = if (!member?.shebaNumber.isNullOrBlank()) "\nشماره شبا ثبت‌شده: ${member?.shebaNumber}" else ""
 
-            dao.insertTransaction(
-                FundTransaction(
-                    cycleId = cycle.cycleId,
-                    monthNumber = cycle.currentMonth,
-                    memberId = memberId,
-                    senderIdentifier = "PAYOUT_MONTH_${cycle.currentMonth}",
-                    rawSmsBody = "پرداخت سهم برنده ماه ${cycle.currentMonth} ($note)",
-                    amountRial = payoutRial,
-                    type = TransactionType.PAYOUT,
-                    source = PaymentSource.LOTTERY_PAYOUT,
-                    smsHash = null,
-                    timestamp = System.currentTimeMillis()
-                )
-            )
+            val smsTemplate = buildString {
+                appendLine("جناب $memberName عزیز، سلام!")
+                appendLine("برنده شدن شما را در قرعه‌کشی ماه $monthPersian ($fundTitle) صمیمانه تبریک می‌گوییم.")
+                appendLine("میزان سهم برنده: ${PersianFormatHelper.formatShareUnits(wonUnits)} سهم ($note)")
+                append("مبلغ قابل واریز: $formattedToman$shebaInfo\nبا آرزوی برکت و سلامتی.")
+            }
 
-            MemberMonthlyPayout(
+            val record = WinnerPayoutRecord(
+                cycleId = cycle.cycleId,
+                monthNumber = cycle.currentMonth,
                 memberId = memberId,
-                memberName = allMembers[memberId]?.fullName ?: "عضو ناشناس",
-                wonShareUnitsInThisMonth = wonUnits,
-                totalShareUnitsInCycle = totalMemberUnits,
+                wonShareUnits = wonUnits,
                 payableAmountRial = payoutRial,
-                dependencyNote = note
+                dependencyNote = note,
+                congratulationSmsText = smsTemplate,
+                transferStatus = PayoutTransferStatus.PENDING_TRANSFER
             )
+            val recId = dao.insertWinnerPayoutRecord(record)
+            createdRecords.add(record.copy(payoutId = recId))
         }
 
         if (cycle.currentMonth >= cycle.totalMonths) {
@@ -129,7 +95,32 @@ class LotteryEngine(private val dao: FundDao) {
             dao.updateCycle(cycle.copy(currentMonth = cycle.currentMonth + 1))
         }
 
-        return Result.success(payouts)
+        return Result.success(createdRecords)
+    }
+
+    suspend fun confirmPayoutTransferToWinner(record: WinnerPayoutRecord) {
+        if (record.transferStatus == PayoutTransferStatus.TRANSFERRED) return
+
+        val updatedRecord = record.copy(
+            transferStatus = PayoutTransferStatus.TRANSFERRED,
+            transferDate = System.currentTimeMillis()
+        )
+        dao.updateWinnerPayoutRecord(updatedRecord)
+
+        dao.insertTransaction(
+            FundTransaction(
+                cycleId = record.cycleId,
+                monthNumber = record.monthNumber,
+                memberId = record.memberId,
+                senderIdentifier = "PAYOUT_MONTH_${record.monthNumber}",
+                rawSmsBody = "واریز وجه قرعه‌کشی ماه ${record.monthNumber} به حساب برنده (${record.dependencyNote})",
+                amountRial = record.payableAmountRial,
+                type = TransactionType.PAYOUT,
+                source = PaymentSource.LOTTERY_PAYOUT,
+                smsHash = null,
+                timestamp = System.currentTimeMillis()
+            )
+        )
     }
 
     private suspend fun autoMigrateToNextCycle(

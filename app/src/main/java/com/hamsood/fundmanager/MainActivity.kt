@@ -11,7 +11,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.hamsood.fundmanager.data.AppDatabase
-import com.hamsood.fundmanager.domain.LotteryEngine
+import com.hamsood.fundmanager.domain.PhysicalDrawProcessor
 import com.hamsood.fundmanager.sms.SmsTransactionReader
 import com.hamsood.fundmanager.ui.BiometricLockScreen
 import com.hamsood.fundmanager.ui.HamSoodTheme
@@ -28,7 +28,7 @@ class MainActivity : FragmentActivity() {
 
         val db = AppDatabase.getDatabase(this)
         val dao = db.fundDao()
-        val lotteryEngine = LotteryEngine(dao)
+        val drawProcessor = PhysicalDrawProcessor(dao)
         val smsReader = SmsTransactionReader(this, dao)
 
         lifecycleScope.launch {
@@ -46,7 +46,7 @@ class MainActivity : FragmentActivity() {
                     if (isAuthenticated) {
                         MainAppScreen(
                             dao = dao,
-                            lotteryEngine = lotteryEngine,
+                            drawProcessor = drawProcessor,
                             smsReader = smsReader
                         )
                     } else {

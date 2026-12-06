@@ -15,9 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.hamsood.fundmanager.util.PersianFormatHelper
 
-/**
- * فیلد متنی مجهز به دکمه ورود صوتی فارسی (Speech-to-Text)
- */
 @Composable
 fun VoiceOutlinedTextField(
     value: String,

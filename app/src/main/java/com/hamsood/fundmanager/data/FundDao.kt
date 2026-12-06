@@ -14,6 +14,9 @@ interface FundDao {
     @Insert
     suspend fun insertMember(member: Member): Long
 
+    @Update
+    suspend fun updateMember(member: Member)
+
     @Query("SELECT * FROM members ORDER BY memberId ASC")
     fun getAllMembersFlow(): Flow<List<Member>>
 
@@ -41,9 +44,6 @@ interface FundDao {
     @Insert
     suspend fun insertShare(share: Share): Long
 
-    @Insert
-    suspend fun insertShares(shares: List<Share>)
-
     @Update
     suspend fun updateShares(shares: List<Share>)
 
@@ -60,6 +60,15 @@ interface FundDao {
     suspend fun getOwnershipsForShares(shareIds: List<Long>): List<ShareOwnership>
 
     @Insert
+    suspend fun insertWinnerPayoutRecord(record: WinnerPayoutRecord): Long
+
+    @Update
+    suspend fun updateWinnerPayoutRecord(record: WinnerPayoutRecord)
+
+    @Query("SELECT * FROM winner_payout_records WHERE cycleId = :cycleId ORDER BY monthNumber DESC, payoutId DESC")
+    suspend fun getPayoutRecordsForCycle(cycleId: Long): List<WinnerPayoutRecord>
+
+    @Insert
     suspend fun insertTransaction(tx: FundTransaction)
 
     @Query("SELECT EXISTS(SELECT 1 FROM transactions WHERE smsHash = :hash)")
@@ -67,9 +76,6 @@ interface FundDao {
 
     @Query("SELECT * FROM transactions WHERE cycleId = :cycleId ORDER BY timestamp DESC")
     suspend fun getTransactionsForCycle(cycleId: Long): List<FundTransaction>
-
-    @Query("SELECT * FROM transactions WHERE cycleId = :cycleId AND monthNumber = :month ORDER BY timestamp DESC")
-    suspend fun getTransactionsForMonth(cycleId: Long, month: Int): List<FundTransaction>
 
     @Query("SELECT * FROM transactions ORDER BY timestamp DESC")
     suspend fun getAllTransactions(): List<FundTransaction>

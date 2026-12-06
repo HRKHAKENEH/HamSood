@@ -4,18 +4,15 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- حلقه طلایی نماد همبستگی و بی‌نهایت صندوق -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FBBF24"
         android:strokeWidth="6"
         android:strokeLineCap="round"
         android:pathData="M38,54 C38,44 26,44 26,54 C26,64 38,64 54,54 C70,44 82,44 82,54 C82,64 70,64 54,54 Z" />
-    <!-- سکه طلایی مرکز -->
     <path
         android:fillColor="#F59E0B"
         android:pathData="M54,32 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
-    <!-- برگ سبز برکت -->
     <path
         android:fillColor="#34D399"
         android:pathData="M54,75 C44,75 38,69 38,63 C46,63 52,68 54,75 Z" />
