@@ -18,7 +18,10 @@ class SmsTransactionReader(
     private val context: Context,
     private val dao: FundDao
 ) {
-    suspend fun syncCurrentMonthSmsTransactions(cycleId: Long, monthNumber: Int): Result<Int> = withContext(Dispatchers.IO) {
+    /**
+     * خواندن پیامک‌های واریزی مربوط به ماه جاری از روی تمامی حساب‌های بانکی تعریف‌شده برای صندوق
+     */
+    suspend fun syncCurrentMonthSmsForFund(fundId: Long, cycleId: Long, monthNumber: Int): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val hasPermission = ContextCompat.checkSelfPermission(
                 context,
@@ -29,47 +32,46 @@ class SmsTransactionReader(
                 return@withContext Result.failure(Exception("مجوز خواندن پیامک صادر نشده است. لطفاً دسترسی پیامک را تایید کنید."))
             }
 
-            val settings = dao.getSettings()
-                ?: return@withContext Result.failure(Exception("ابتدا در تب تنظیمات، سرشماره بانک را ذخیره کنید."))
+            val fundBankAccounts = dao.getBankAccountsForFund(fundId)
+            if (fundBankAccounts.isEmpty()) {
+                return@withContext Result.failure(Exception("ابتدا در تب تنظیمات، حداقل یک حساب بانکی و سرشماره بانک برای صندوق تعریف کنید."))
+            }
 
-            val memberAccounts = dao.getAllMemberAccounts()
+            val fundMemberIds = dao.getMembersForFund(fundId).map { it.memberId }.toSet()
+            val memberAccounts = dao.getAllMemberAccounts().filter { it.memberId in fundMemberIds }
             var newlyAddedCount = 0
             val monthStartTimestamp = PersianFormatHelper.getCurrentMonthStartTimestamp()
 
             val uri = Telephony.Sms.Inbox.CONTENT_URI
             val projection = arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
-
-            val senderFilter = settings.targetSmsSender.trim()
-            val selection = if (senderFilter.isNotEmpty()) {
-                "${Telephony.Sms.ADDRESS} LIKE ? AND ${Telephony.Sms.DATE} >= ?"
-            } else {
-                "${Telephony.Sms.DATE} >= ?"
-            }
-            val selectionArgs = if (senderFilter.isNotEmpty()) {
-                arrayOf("%$senderFilter%", monthStartTimestamp.toString())
-            } else {
-                arrayOf(monthStartTimestamp.toString())
-            }
+            val selection = "${Telephony.Sms.DATE} >= ?"
+            val selectionArgs = arrayOf(monthStartTimestamp.toString())
 
             context.contentResolver.query(uri, projection, selection, selectionArgs, "${Telephony.Sms.DATE} DESC")?.use { cursor ->
+                val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
                 val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
                 val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
-                if (bodyIdx == -1 || dateIdx == -1) return@use
+                if (addrIdx == -1 || bodyIdx == -1 || dateIdx == -1) return@use
 
                 while (cursor.moveToNext()) {
+                    val address = cursor.getString(addrIdx) ?: ""
                     val body = cursor.getString(bodyIdx) ?: continue
                     val date = cursor.getLong(dateIdx)
 
-                    val targetAcc = settings.targetAccountNumber.trim()
-                    if (targetAcc.isNotEmpty() &&
-                        !PersianFormatHelper.normalizeDigits(body).contains(PersianFormatHelper.normalizeDigits(targetAcc))
-                    ) {
-                        continue
-                    }
+                    val normalizedBody = PersianFormatHelper.normalizeDigits(body)
+
+                    // بررسی تطابق پیامک با یکی از حساب‌های بانکی صندوق
+                    val matchedFundBank = fundBankAccounts.firstOrNull { bankAcc ->
+                        val senderMatch = bankAcc.smsSender.isBlank() ||
+                            address.contains(bankAcc.smsSender.trim(), ignoreCase = true)
+                        val accountMatch = bankAcc.accountNumber.isBlank() ||
+                            normalizedBody.contains(PersianFormatHelper.normalizeDigits(bankAcc.accountNumber).trim())
+                        senderMatch && accountMatch
+                    } ?: continue
 
                     if (!isDepositSms(body)) continue
 
-                    val hash = sha256("$date-$body")
+                    val hash = sha256("$fundId-$date-$body")
                     if (dao.isSmsAlreadyProcessed(hash)) continue
 
                     val amountRial = extractAmountRial(body) ?: continue
@@ -82,10 +84,12 @@ class SmsTransactionReader(
 
                     dao.insertTransaction(
                         FundTransaction(
+                            fundId = fundId,
                             cycleId = cycleId,
                             monthNumber = monthNumber,
                             memberId = matchedMemberId,
                             senderIdentifier = senderAccount ?: "نامشخص",
+                            destinationAccount = "${matchedFundBank.bankTitle} (${matchedFundBank.accountNumber})",
                             rawSmsBody = body,
                             amountRial = amountRial,
                             type = TransactionType.DEPOSIT,

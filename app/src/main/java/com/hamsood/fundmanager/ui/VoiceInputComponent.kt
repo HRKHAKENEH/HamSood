@@ -8,7 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -67,7 +67,7 @@ fun VoiceOutlinedTextField(
                 }
             }) {
                 Icon(
-                    imageVector = Icons.Default.Mic,
+                    imageVector = Icons.Rounded.Mic,
                     contentDescription = "ورود صوتی",
                     tint = EmeraldPrimary
                 )

@@ -8,36 +8,71 @@ enum class TransactionType { DEPOSIT, PAYOUT }
 enum class PaymentSource { SMS_AUTO, MANUAL_CASH, LOTTERY_PAYOUT }
 enum class PayoutTransferStatus { PENDING_TRANSFER, TRANSFERRED }
 
-@Entity(tableName = "fund_settings")
-data class FundSettings(
+/**
+ * تنظیمات امنیتی سراسری برنامه
+ */
+@Entity(tableName = "app_security")
+data class AppSecurityConfig(
     @PrimaryKey val id: Int = 1,
-    val fundName: String,
-    val targetSmsSender: String,
-    val targetAccountNumber: String,
-    val expectedMembersCount: Int = 0,
-    val managerMemberId: Long,
-    val fingerprintEnabled: Boolean = true
+    val fingerprintEnabled: Boolean = true,
+    val pinCode: String = "1234",
+    val activeFundId: Long = 1L
 )
 
+/**
+ * جدول صندوق‌های متعدد (امکان تعریف چندین صندوق مجزا در یک نرم‌افزار)
+ */
+@Entity(tableName = "funds")
+data class Fund(
+    @PrimaryKey(autoGenerate = true) val fundId: Long = 0,
+    val fundName: String,
+    val expectedMembersCount: Int = 0,
+    val requireSettlementForDraw: Boolean = false
+)
+
+/**
+ * جدول حساب‌های بانکی خودِ صندوق (امکان تعریف چندین شماره حساب و سرشماره بانک برای هر صندوق)
+ */
+@Entity(tableName = "fund_bank_accounts")
+data class FundBankAccount(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fundId: Long,
+    val bankTitle: String,          // مثلاً: بانک مهر ایران
+    val smsSender: String,          // مثلاً: BankMehr یا 3000...
+    val accountNumber: String       // شماره حساب یا کارت صندوق
+)
+
+/**
+ * جدول اعضای هر صندوق
+ */
 @Entity(tableName = "members")
 data class Member(
     @PrimaryKey(autoGenerate = true) val memberId: Long = 0,
+    val fundId: Long,
     val fullName: String,
     val phoneNumber: String,
     val shebaNumber: String = "",
     val isManager: Boolean = false
 )
 
+/**
+ * جدول حساب‌های واریزکننده هر عضو (امکان ثبت چندین شماره حساب/کارت برای هر عضو)
+ */
 @Entity(tableName = "member_accounts")
 data class MemberAccount(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val memberId: Long,
+    val accountTitle: String = "",
     val accountOrCardIdentifier: String
 )
 
+/**
+ * جدول دوره‌های هر صندوق
+ */
 @Entity(tableName = "cycles")
 data class Cycle(
     @PrimaryKey(autoGenerate = true) val cycleId: Long = 0,
+    val fundId: Long,
     val cycleNumber: Int,
     val shareAmountRial: Long,
     val winnersPerMonth: Int,
@@ -68,6 +103,7 @@ data class ShareOwnership(
 @Entity(tableName = "winner_payout_records")
 data class WinnerPayoutRecord(
     @PrimaryKey(autoGenerate = true) val payoutId: Long = 0,
+    val fundId: Long,
     val cycleId: Long,
     val monthNumber: Int,
     val memberId: Long,
@@ -82,10 +118,12 @@ data class WinnerPayoutRecord(
 @Entity(tableName = "transactions")
 data class FundTransaction(
     @PrimaryKey(autoGenerate = true) val txId: Long = 0,
+    val fundId: Long,
     val cycleId: Long,
     val monthNumber: Int,
     val memberId: Long?,
     val senderIdentifier: String?,
+    val destinationAccount: String? = null,
     val rawSmsBody: String? = null,
     val amountRial: Long,
     val type: TransactionType = TransactionType.DEPOSIT,

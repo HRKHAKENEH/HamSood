@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 class MainActivity : FragmentActivity() {
 
     private var isAuthenticated by mutableStateOf(false)
+    private var expectedPin by mutableStateOf("1234")
     private var authErrorMessage by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,12 +33,15 @@ class MainActivity : FragmentActivity() {
         val smsReader = SmsTransactionReader(this, dao)
 
         lifecycleScope.launch {
-            val settings = dao.getSettings()
-            if (settings != null && !settings.fingerprintEnabled) {
-                isAuthenticated = true
-            } else {
-                triggerBiometricPrompt()
+            val sec = dao.getSecurityConfig()
+            if (sec != null) {
+                expectedPin = sec.pinCode
+                if (!sec.fingerprintEnabled) {
+                    isAuthenticated = true
+                    return@launch
+                }
             }
+            triggerBiometricPrompt()
         }
 
         setContent {
@@ -51,8 +55,10 @@ class MainActivity : FragmentActivity() {
                         )
                     } else {
                         BiometricLockScreen(
+                            expectedPin = expectedPin,
                             errorMessage = authErrorMessage,
-                            onAuthenticateClick = { triggerBiometricPrompt() }
+                            onAuthenticateBiometric = { triggerBiometricPrompt() },
+                            onAuthenticatedSuccess = { isAuthenticated = true }
                         )
                     }
                 }
@@ -69,7 +75,6 @@ class MainActivity : FragmentActivity() {
         )
 
         if (canAuthenticate != BiometricManager.BIOMETRIC_SUCCESS) {
-            isAuthenticated = true
             return
         }
 
@@ -86,19 +91,19 @@ class MainActivity : FragmentActivity() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    authErrorMessage = "احراز هویت انجام نشد: $errString"
+                    authErrorMessage = "احراز هویت بیومتریک انجام نشد: $errString"
                 }
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
-                    authErrorMessage = "اثر انگشت مطابقت نداشت. دوباره تلاش کنید."
+                    authErrorMessage = "اثر انگشت مطابقت نداشت. دوباره تلاش کنید یا از پین کد استفاده نمایید."
                 }
             }
         )
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("ورود امن به هم‌سود")
-            .setSubtitle("لطفاً اثر انگشت خود را برای ورود به مدیریت صندوق اسکن کنید")
+            .setTitle("ورود امن به هم‌سود پرو")
+            .setSubtitle("لطفاً اثر انگشت خود را اسکن کنید")
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.BIOMETRIC_WEAK or

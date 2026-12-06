@@ -9,7 +9,9 @@ import net.sqlcipher.database.SupportFactory
 
 @Database(
     entities = [
-        FundSettings::class,
+        AppSecurityConfig::class,
+        Fund::class,
+        FundBankAccount::class,
         Member::class,
         MemberAccount::class,
         Cycle::class,
@@ -28,13 +30,13 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
-        fun getDatabase(context: Context, passphrase: String = "HamSoodSecureKey2026"): AppDatabase {
+        fun getDatabase(context: Context, passphrase: String = "HamSoodProKey2026"): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val factory = SupportFactory(SQLiteDatabase.getBytes(passphrase.toCharArray()))
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "hamsood_v5_encrypted.db"
+                    "hamsood_v6_pro.db"
                 )
                     .openHelperFactory(factory)
                     .build()

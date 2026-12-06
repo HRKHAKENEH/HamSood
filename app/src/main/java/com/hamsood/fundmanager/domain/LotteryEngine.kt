@@ -7,6 +7,7 @@ import kotlin.math.roundToLong
 class PhysicalDrawProcessor(private val dao: FundDao) {
 
     suspend fun recordPhysicalDrawWinners(
+        fund: Fund,
         cycle: Cycle,
         selectedWinningShares: List<Share>
     ): Result<List<WinnerPayoutRecord>> {
@@ -14,15 +15,13 @@ class PhysicalDrawProcessor(private val dao: FundDao) {
             return Result.failure(Exception("این دوره قبلاً به پایان رسیده است."))
         }
         if (selectedWinningShares.size != cycle.winnersPerMonth) {
-            return Result.failure(Exception("لطفاً دقیقاً ${cycle.winnersPerMonth} سهم برنده شده در قرعه‌کشی فیزیکی را انتخاب کنید."))
+            return Result.failure(Exception("لطفاً دقیقاً ${cycle.winnersPerMonth} سهم برنده شده را انتخاب کنید."))
         }
 
-        val settings = dao.getSettings()
-        val fundTitle = settings?.fundName?.ifBlank { "صندوق خانوادگی هم‌سود" } ?: "صندوق خانوادگی هم‌سود"
         val allShares = dao.getSharesByCycle(cycle.cycleId)
         val allOwnerships = dao.getOwnershipsForShares(allShares.map { it.shareId })
         val ownershipsByShare = allOwnerships.groupBy { it.shareId }
-        val allMembers = dao.getAllMembers().associateBy { it.memberId }
+        val allMembers = dao.getMembersForFund(fund.fundId).associateBy { it.memberId }
 
         val updatedShares = selectedWinningShares.map { it.copy(wonInMonth = cycle.currentMonth) }
         dao.updateShares(updatedShares)
@@ -65,12 +64,13 @@ class PhysicalDrawProcessor(private val dao: FundDao) {
 
             val smsTemplate = buildString {
                 appendLine("جناب $memberName عزیز، سلام!")
-                appendLine("برنده شدن شما را در قرعه‌کشی ماه $monthPersian ($fundTitle) صمیمانه تبریک می‌گوییم.")
+                appendLine("برنده شدن شما را در قرعه‌کشی ماه $monthPersian (${fund.fundName}) صمیمانه تبریک می‌گوییم.")
                 appendLine("میزان سهم برنده: ${PersianFormatHelper.formatShareUnits(wonUnits)} سهم ($note)")
                 append("مبلغ قابل واریز: $formattedToman$shebaInfo\nبا آرزوی برکت و سلامتی.")
             }
 
             val record = WinnerPayoutRecord(
+                fundId = fund.fundId,
                 cycleId = cycle.cycleId,
                 monthNumber = cycle.currentMonth,
                 memberId = memberId,
@@ -87,6 +87,7 @@ class PhysicalDrawProcessor(private val dao: FundDao) {
         if (cycle.currentMonth >= cycle.totalMonths) {
             dao.updateCycle(cycle.copy(status = CycleStatus.COMPLETED))
             autoMigrateToNextCycle(
+                fund = fund,
                 completedCycle = cycle,
                 lastMonthWinningShares = updatedShares,
                 ownershipsByShare = ownershipsByShare
@@ -109,6 +110,7 @@ class PhysicalDrawProcessor(private val dao: FundDao) {
 
         dao.insertTransaction(
             FundTransaction(
+                fundId = record.fundId,
                 cycleId = record.cycleId,
                 monthNumber = record.monthNumber,
                 memberId = record.memberId,
@@ -124,16 +126,19 @@ class PhysicalDrawProcessor(private val dao: FundDao) {
     }
 
     private suspend fun autoMigrateToNextCycle(
+        fund: Fund,
         completedCycle: Cycle,
         lastMonthWinningShares: List<Share>,
         ownershipsByShare: Map<Long, List<ShareOwnership>>
     ) {
-        val settings = dao.getSettings()
+        val members = dao.getMembersForFund(fund.fundId)
+        val managerId = members.firstOrNull { it.isManager }?.memberId
         val previousShares = dao.getSharesByCycle(completedCycle.cycleId)
         val lastMonthWonIds = lastMonthWinningShares.map { it.shareId }.toSet()
 
         val newCycleId = dao.insertCycle(
             Cycle(
+                fundId = fund.fundId,
                 cycleNumber = completedCycle.cycleNumber + 1,
                 shareAmountRial = completedCycle.shareAmountRial,
                 winnersPerMonth = completedCycle.winnersPerMonth,
@@ -148,7 +153,7 @@ class PhysicalDrawProcessor(private val dao: FundDao) {
 
         previousShares.forEach { oldShare ->
             val oldOwners = ownershipsByShare[oldShare.shareId] ?: emptyList()
-            val hasManager = settings != null && oldOwners.any { it.memberId == settings.managerMemberId }
+            val hasManager = managerId != null && oldOwners.any { it.memberId == managerId }
 
             var isManagerPrio = false
             if (!managerPriorityAssigned && hasManager) {
