@@ -17,6 +17,9 @@ class PhysicalDrawProcessor(private val dao: FundDao) {
         if (selectedWinningShares.size != cycle.winnersPerMonth) {
             return Result.failure(Exception("لطفاً دقیقاً ${cycle.winnersPerMonth} سهم برنده شده را انتخاب کنید."))
         }
+        if (selectedWinningShares.any { it.wonInMonth != null }) {
+            return Result.failure(Exception("یکی از سهم‌های انتخاب‌شده قبلاً در این دوره برنده شده است."))
+        }
 
         val allShares = dao.getSharesByCycle(cycle.cycleId)
         val allOwnerships = dao.getOwnershipsForShares(allShares.map { it.shareId })

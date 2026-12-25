@@ -36,7 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "hamsood_v6_pro.db"
+                    "hamsood_v7_pro.db"
                 )
                     .openHelperFactory(factory)
                     .build()

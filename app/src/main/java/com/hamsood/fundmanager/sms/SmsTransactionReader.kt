@@ -18,9 +18,6 @@ class SmsTransactionReader(
     private val context: Context,
     private val dao: FundDao
 ) {
-    /**
-     * خواندن پیامک‌های واریزی مربوط به ماه جاری از روی تمامی حساب‌های بانکی تعریف‌شده برای صندوق
-     */
     suspend fun syncCurrentMonthSmsForFund(fundId: Long, cycleId: Long, monthNumber: Int): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val hasPermission = ContextCompat.checkSelfPermission(
@@ -60,7 +57,6 @@ class SmsTransactionReader(
 
                     val normalizedBody = PersianFormatHelper.normalizeDigits(body)
 
-                    // بررسی تطابق پیامک با یکی از حساب‌های بانکی صندوق
                     val matchedFundBank = fundBankAccounts.firstOrNull { bankAcc ->
                         val senderMatch = bankAcc.smsSender.isBlank() ||
                             address.contains(bankAcc.smsSender.trim(), ignoreCase = true)

@@ -8,9 +8,6 @@ enum class TransactionType { DEPOSIT, PAYOUT }
 enum class PaymentSource { SMS_AUTO, MANUAL_CASH, LOTTERY_PAYOUT }
 enum class PayoutTransferStatus { PENDING_TRANSFER, TRANSFERRED }
 
-/**
- * تنظیمات امنیتی سراسری برنامه
- */
 @Entity(tableName = "app_security")
 data class AppSecurityConfig(
     @PrimaryKey val id: Int = 1,
@@ -19,9 +16,6 @@ data class AppSecurityConfig(
     val activeFundId: Long = 1L
 )
 
-/**
- * جدول صندوق‌های متعدد (امکان تعریف چندین صندوق مجزا در یک نرم‌افزار)
- */
 @Entity(tableName = "funds")
 data class Fund(
     @PrimaryKey(autoGenerate = true) val fundId: Long = 0,
@@ -30,21 +24,15 @@ data class Fund(
     val requireSettlementForDraw: Boolean = false
 )
 
-/**
- * جدول حساب‌های بانکی خودِ صندوق (امکان تعریف چندین شماره حساب و سرشماره بانک برای هر صندوق)
- */
 @Entity(tableName = "fund_bank_accounts")
 data class FundBankAccount(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val fundId: Long,
-    val bankTitle: String,          // مثلاً: بانک مهر ایران
-    val smsSender: String,          // مثلاً: BankMehr یا 3000...
-    val accountNumber: String       // شماره حساب یا کارت صندوق
+    val bankTitle: String,
+    val smsSender: String,
+    val accountNumber: String
 )
 
-/**
- * جدول اعضای هر صندوق
- */
 @Entity(tableName = "members")
 data class Member(
     @PrimaryKey(autoGenerate = true) val memberId: Long = 0,
@@ -55,9 +43,6 @@ data class Member(
     val isManager: Boolean = false
 )
 
-/**
- * جدول حساب‌های واریزکننده هر عضو (امکان ثبت چندین شماره حساب/کارت برای هر عضو)
- */
 @Entity(tableName = "member_accounts")
 data class MemberAccount(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -66,9 +51,6 @@ data class MemberAccount(
     val accountOrCardIdentifier: String
 )
 
-/**
- * جدول دوره‌های هر صندوق
- */
 @Entity(tableName = "cycles")
 data class Cycle(
     @PrimaryKey(autoGenerate = true) val cycleId: Long = 0,
